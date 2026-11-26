@@ -18,6 +18,7 @@ export function drawAircraft(ctx, cx, cy, plane, time) {
   drawMainWing(ctx);
   drawTailplane(ctx);
   drawFuselage(ctx, time);
+  drawExhaust(ctx, plane, time);
   drawCanopy(ctx);
   drawPropeller(ctx, time);
   drawGear(ctx);
@@ -112,7 +113,8 @@ function drawFuselage(ctx, time) {
   void time;
 }
 
-// The glasshouse: dark glossy canopy with a sky highlight.
+// The glasshouse: dark glossy canopy with a sky highlight, a broad
+// specular sweep and a hard little sun glint near the crown.
 function drawCanopy(ctx) {
   const glass = ctx.createLinearGradient(0, 8, 0, -34);
   glass.addColorStop(0, '#20303e');
@@ -130,6 +132,19 @@ function drawCanopy(ctx) {
   ctx.beginPath();
   ctx.ellipse(-3.5, -14, 2.6, 8, 0.25, 0, Math.PI * 2);
   ctx.fill();
+  // Specular sweep across the crown, and the glint itself.
+  ctx.fillStyle = 'rgba(235,248,255,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(1.5, -24, 5.5, 2.2, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = '#eaf7ff';
+  ctx.shadowBlur = 7;
+  ctx.beginPath();
+  ctx.arc(3.2, -25.5, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 // Propeller at the nose: a translucent blur disc and two blade streaks.
@@ -153,11 +168,34 @@ function drawPropeller(ctx, time) {
     ctx.lineTo(Math.cos(ang + off) * r * 0.94, cy + Math.sin(ang + off) * r * 0.86);
     ctx.stroke();
   }
+  // A faint arc where the blade tips sweep, catching the light.
+  ctx.strokeStyle = 'rgba(240,244,248,0.20)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, cy, r * 0.97, r * 0.9, 0, Math.PI * 1.15, Math.PI * 1.65);
+  ctx.stroke();
   // Spinner.
   ctx.fillStyle = '#b3392f';
   ctx.beginPath();
   ctx.ellipse(0, cy, 6.5, 7.5, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+// Exhaust shimmer: faint heat puffs trailing from the cowling under
+// the tail, denser the harder the engine works. Offsets ride on the
+// clock, so a frozen screenshot still shows one fixed wisp pattern.
+function drawExhaust(ctx, plane, time) {
+  const strength = 0.25 + plane.throttle * 0.75;
+  for (let i = 0; i < 3; i++) {
+    const phase = (time * 2.4 + i * 0.37) % 1;
+    const x = Math.sin(time * 9 + i * 2.4) * 3;
+    const y = 66 + phase * 30;
+    const r = 3 + phase * 7;
+    ctx.fillStyle = `rgba(200,205,200,${0.13 * strength * (1 - phase)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 0.8, r, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 // Fixed gear: two wheels tucked under the fuselage.
@@ -179,9 +217,17 @@ function drawGear(ctx) {
 }
 
 // Navigation lights: red port, green starboard, white tail beacon.
+// Each lamp wears a soft halo so it reads at screenshot size.
 function drawLights(ctx, time) {
   const blink = Math.sin(time * 4.2) > 0.55;
   const dot = (x, y, color, r) => {
+    const halo = ctx.createRadialGradient(x, y, 0.5, x, y, r * 3.4);
+    halo.addColorStop(0, color + '55');
+    halo.addColorStop(1, color + '00');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 3.4, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = color;
     ctx.shadowColor = color;
     ctx.shadowBlur = 9;

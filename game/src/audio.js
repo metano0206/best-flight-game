@@ -96,9 +96,10 @@ export function createAudio() {
       const wind = muted || !flying ? 0 : Math.min(0.14, plane.speed * 0.0013);
       windGain.gain.setTargetAtTime(wind, t, 0.15);
     },
-    ring() {
+    ring(perfect = false) {
       tone(880, 0, 0.22);
       tone(1318, 0.09, 0.3);
+      if (perfect) tone(1760, 0.18, 0.36, 'sine', 0.13); // a PERFECT pass rings higher
     },
     warning() {
       tone(392, 0, 0.16, 'square', 0.07);

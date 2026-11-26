@@ -75,6 +75,7 @@ export function terrainColor(x, z) {
     const deep = Math.min(1, Math.max(0, (0.4 - h) / 8));
     return [52 + 20 * (1 - deep), 106 + 26 * (1 - deep), 148 + 30 * (1 - deep)];
   }
+  if (h < 1.05) return [233, 229, 198]; // foam-washed shoreline
   if (h < 2.2) return [216, 192, 128]; // sand
   const patch = fieldPatch(x, z);
   if (h < 46) {

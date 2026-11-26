@@ -45,6 +45,7 @@ input.onAction((name) => {
 function handleEvents(events) {
   for (const ev of events) {
     if (ev === 'ring') audio.ring();
+    else if (ev === 'ring-perfect') audio.ring(true);
     else if (ev === 'storm-hit' || ev === 'flameout') audio.warning();
     else if (ev === 'landed') {
       audio.thud();

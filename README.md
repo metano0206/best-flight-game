@@ -10,13 +10,17 @@ Bounty: https://make.fun/bounty/best-flight-game-20261126-0057
 
 Fly a TC-1 Tourer around a hand-built island in third-person chase view.
 Ten golden rings hang over the hills, fields and bays; thread them in
-order to score (a dead-centre pass pays 350, a clean one 250) and to win
+order and every pass is graded — PERFECT pays 400, CLEAN 300, an EDGE
+clip 200 — with a combo streak adding +25 a step until an edge breaks
+it, and each gate bursting gold sparks as you cross. Passes also win
 back fuel. Five storm cells wander the course — their turbulence shakes
-the airframe and eats hull strength, so route around them or punch
-through and pay for it. When the last ring is flown the strip lights up:
-bring her home, cross the threshold slow and gentle, and the landing
-bonus rewards a greaser over a thump. Run out of fuel and you glide;
-stall her and she drops. There is always a way the flight ends.
+the airframe and eats hull strength, lightning splits the murk, so route
+around them or punch through and pay for it. When the last ring is flown
+the strip lights up: PAPI lights beside the threshold read your
+glidepath white or red, the touchdown is judged BUTTER, SMOOTH or HARD
+LANDING, and the results screen breaks the score down and grades the
+whole flight S to D. Run out of fuel and you glide; stall her and she
+drops. There is always a way the flight ends.
 
 - **Steer** with the arrow keys or WASD, or hold the mouse and lean
   toward the pointer.

@@ -39,11 +39,15 @@ export function createSortie(rings) {
     rings,
     nextRing: 0,
     score: 0,
+    ringScore: 0, // points earned at the gates alone (results breakdown)
+    combo: 0, // streak of PERFECT/CLEAN passes; an EDGE pass breaks it
     elapsed: 0,
     message: '',
     messageTimer: 0,
     popups: [], // floating score notes: {text, x, y, z, born}
+    particles: [], // gold sparks burst at a gate: {x, y, z, vx, vy, vz, born}
     landingBonus: 0,
+    touchdownQuality: '', // BUTTER | SMOOTH | HARD LANDING once down
     endReason: '',
   };
 }
@@ -104,21 +108,7 @@ export function stepSortie(sortie, input, dt, storms) {
 
   // --- storms: turbulence and damage ----------------------------------
   p.shake = Math.max(0, p.shake - dt * 1.4);
-  for (const storm of storms) {
-    const d = Math.hypot(p.x - storm.x, p.z - storm.z);
-    const dy = Math.abs(p.y - storm.y);
-    if (d < storm.radius && dy < 90) {
-      p.shake = 1;
-      p.damage += dt * 7.5;
-      p.bank += (Math.random() - 0.5) * dt * 1.6;
-      p.pitch += (Math.random() - 0.5) * dt * 0.5;
-      if (!sortie.stormWarned || sortie.elapsed - sortie.stormWarned > 6) {
-        sortie.stormWarned = sortie.elapsed;
-        setMessage(sortie, 'TURBULENCE — AIRFRAME TAKING DAMAGE', 2.5);
-        events.push('storm-hit');
-      }
-    }
-  }
+  for (const storm of storms) applyStormDamage(sortie, storm, dt, events);
   if (p.damage >= 100) {
     p.damage = 100;
     sortie.phase = PHASE.CRASHED;
@@ -134,15 +124,26 @@ export function stepSortie(sortie, input, dt, storms) {
       const d = Math.hypot(p.x - ring.x, p.y - ring.y, p.z - ring.z);
       if (d < ring.radius) {
         ring.state = 'passed';
-        const centred = d < ring.radius * 0.42;
-        const gained = centred ? 350 : 250;
+        const grade = calculateCheckpointAccuracy(d, ring.radius);
+        if (grade.tier === 'EDGE') sortie.combo = 0;
+        else sortie.combo += 1;
+        const comboBonus = Math.min(sortie.combo, 6) * 25;
+        const gained = grade.points + comboBonus;
         sortie.score += gained;
+        sortie.ringScore += gained;
         p.fuel = Math.min(100, p.fuel + 9);
         sortie.popups.push({
-          text: centred ? `+${gained} DEAD CENTRE` : `+${gained} RING`,
+          text: `${grade.tier} +${gained}`,
           x: ring.x, y: ring.y + 20, z: ring.z, born: sortie.elapsed,
         });
-        events.push('ring');
+        if (sortie.combo >= 3) {
+          sortie.popups.push({
+            text: `COMBO ×${sortie.combo}`,
+            x: ring.x, y: ring.y + 42, z: ring.z, born: sortie.elapsed,
+          });
+        }
+        burstGateSparks(sortie, ring);
+        events.push(grade.tier === 'PERFECT' ? 'ring-perfect' : 'ring');
         sortie.nextRing += 1;
         if (sortie.nextRing >= sortie.rings.length) {
           sortie.phase = PHASE.FINAL;
@@ -172,10 +173,16 @@ export function stepSortie(sortie, input, dt, storms) {
     if (onStrip && gentle && aligned && sortie.phase === PHASE.FINAL) {
       p.y = ground + GROUND_CLEARANCE;
       sortie.phase = PHASE.LANDED;
-      const smoothness = Math.max(0, 1 - Math.abs(p.verticalSpeed) / 5.2);
-      sortie.landingBonus = Math.round(220 + smoothness * 380 + p.fuel * 4);
+      const touchdown = calculateTouchdownQuality(p.verticalSpeed);
+      sortie.touchdownQuality = touchdown.label;
+      sortie.landingBonus = Math.round(220 + touchdown.smoothness * 380 + p.fuel * 4 + touchdown.bonus);
       sortie.score += sortie.landingBonus;
-      sortie.endReason = 'A greaser. The circuit is yours.';
+      sortie.endReason =
+        touchdown.label === 'BUTTER'
+          ? 'Butter. The circuit is yours.'
+          : touchdown.label === 'SMOOTH'
+            ? 'A greaser. The circuit is yours.'
+            : 'A firm arrival — but the circuit is yours.';
       events.push('landed');
     } else if (onStrip && sortie.phase !== PHASE.FINAL) {
       sortie.phase = PHASE.CRASHED;
@@ -201,7 +208,85 @@ export function stepSortie(sortie, input, dt, storms) {
     if (sortie.messageTimer <= 0) sortie.message = '';
   }
   sortie.popups = sortie.popups.filter((pop) => sortie.elapsed - pop.born < 1.6);
+  // Gate sparks drift, sink and die.
+  for (const spark of sortie.particles) {
+    const age = dt;
+    spark.x += spark.vx * age;
+    spark.y += spark.vy * age;
+    spark.z += spark.vz * age;
+    spark.vy -= 6 * age;
+  }
+  sortie.particles = sortie.particles.filter((spark) => sortie.elapsed - spark.born < 0.9);
   return events;
+}
+
+// One storm cell's toll on the airframe while the plane is inside it:
+// full shake, steady damage, and a warning every few seconds.
+export function applyStormDamage(sortie, storm, dt, events) {
+  const p = sortie.plane;
+  const d = Math.hypot(p.x - storm.x, p.z - storm.z);
+  const dy = Math.abs(p.y - storm.y);
+  if (d >= storm.radius || dy >= 90) return;
+  p.shake = 1;
+  p.damage += dt * 7.5;
+  p.bank += (Math.random() - 0.5) * dt * 1.6;
+  p.pitch += (Math.random() - 0.5) * dt * 0.5;
+  if (!sortie.stormWarned || sortie.elapsed - sortie.stormWarned > 6) {
+    sortie.stormWarned = sortie.elapsed;
+    setMessage(sortie, 'TURBULENCE — AIRFRAME TAKING DAMAGE', 2.5);
+    events.push('storm-hit');
+  }
+}
+
+// Grade a gate pass by how close to the centre the plane crossed:
+// PERFECT pays 400, CLEAN 300, an EDGE clip 200.
+export function calculateCheckpointAccuracy(distance, radius) {
+  if (distance < radius * 0.3) return { tier: 'PERFECT', points: 400 };
+  if (distance < radius * 0.65) return { tier: 'CLEAN', points: 300 };
+  return { tier: 'EDGE', points: 200 };
+}
+
+// A burst of gold sparks at a gate just flown, for the renderer.
+function burstGateSparks(sortie, ring) {
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2;
+    const speed = 9 + (i % 4) * 3.5;
+    sortie.particles.push({
+      x: ring.x + Math.cos(ang) * ring.radius * 0.55,
+      y: ring.y + Math.sin(ang) * ring.radius * 0.55,
+      z: ring.z,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed,
+      vz: (i % 5) - 2,
+      born: sortie.elapsed,
+    });
+  }
+}
+
+// Judge the arrival: sink rate at contact becomes a label, a smoothness
+// fraction for the bonus, and a flat extra for a true greaser.
+export function calculateTouchdownQuality(verticalSpeed) {
+  const smoothness = Math.max(0, 1 - Math.abs(verticalSpeed) / 5.2);
+  if (verticalSpeed > -2.4) return { label: 'BUTTER', smoothness, bonus: 120 };
+  if (verticalSpeed > -4.0) return { label: 'SMOOTH', smoothness, bonus: 40 };
+  return { label: 'HARD LANDING', smoothness, bonus: 0 };
+}
+
+// The results-screen grade, S down to D: circuit completion and a safe
+// arrival dominate, hull damage and touchdown class polish the edges.
+export function flightRating(sortie) {
+  const ringsFlown = sortie.rings.filter((r) => r.state === 'passed').length;
+  let marks = (ringsFlown / sortie.rings.length) * 45;
+  if (sortie.phase === PHASE.LANDED) {
+    marks += 25;
+    marks += sortie.touchdownQuality === 'BUTTER' ? 15 : sortie.touchdownQuality === 'SMOOTH' ? 10 : 4;
+  }
+  marks += (100 - sortie.plane.damage) * 0.15;
+  if (marks >= 85) return 'S';
+  if (marks >= 70) return 'A';
+  if (marks >= 52) return 'B';
+  if (marks >= 35) return 'C';
+  return 'D';
 }
 
 export function setMessage(sortie, text, seconds) {

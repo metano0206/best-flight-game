@@ -2,6 +2,7 @@
 // island's patchwork terrain, the ring course, storm cells and the home
 // runway, all projected from a chase camera that follows the aeroplane.
 
+import { PHASE } from './flight-model.js';
 import { RUNWAY, terrainColor, terrainHeight } from './world.js';
 
 const FOG = [207, 224, 238];
@@ -77,20 +78,95 @@ export function drawScene(view, sortie, world, time) {
   drawSky(view, cam, time);
   drawTerrain(view, cam);
   drawGroundShadow(view, cam, plane);
-  drawRunway(view, cam);
+  drawRunway(view, cam, sortie);
 
   // Everything that floats, far to near, in one sorted pass.
   const items = [];
   for (const cloud of world.clouds) items.push({ kind: 'cloud', x: cloud.x, y: cloud.y, z: cloud.z, size: cloud.size, dark: false });
   for (const storm of world.storms) items.push({ kind: 'cloud', x: storm.x, y: storm.y, z: storm.z, size: storm.radius * 0.85, dark: true });
   for (const ring of sortie.rings) items.push({ kind: 'ring', x: ring.x, y: ring.y, z: ring.z, ring });
+  for (const spark of sortie.particles ?? []) items.push({ kind: 'spark', x: spark.x, y: spark.y, z: spark.z, spark });
   items.sort((a, b) => depthOf(cam, b) - depthOf(cam, a));
   for (const item of items) {
     if (item.kind === 'cloud') drawCloud(view, cam, item, time);
+    else if (item.kind === 'spark') drawGateSpark(view, cam, item.spark, sortie);
     else drawRing(view, cam, item.ring, sortie, time);
   }
 
-  if (plane.shake > 0.35) drawRain(view, time);
+  if (plane.shake > 0.2) drawStormMood(view, world, time, plane.shake);
+  if (plane.shake > 0.35) drawRain(view, time, plane.shake);
+}
+
+// How hard the lightning is firing at a given clock time: a sharp pulse
+// train, so a frozen screenshot either catches a strike or it does not.
+export function lightningIntensity(time) {
+  return Math.pow(0.5 + 0.5 * Math.sin(time * 2.1 + 1.05), 18);
+}
+
+// Inside a cell the world dims to blue-grey, and a lightning strike
+// washes the whole frame pale for an instant. The aeroplane and HUD are
+// drawn after this, so they stay readable on top of the weather.
+function drawStormMood(view, world, time, shake) {
+  const { ctx, w, h } = view;
+  ctx.fillStyle = `rgba(36,50,72,${0.3 * shake})`;
+  ctx.fillRect(0, 0, w, h);
+  const bolt = lightningIntensity(time);
+  if (bolt < 0.22) return;
+  ctx.fillStyle = `rgba(216,230,255,${0.4 * bolt})`;
+  ctx.fillRect(0, 0, w, h);
+  // The bolt itself: a jagged tear from the nearest cell's heart down
+  // toward the ground, re-drawn from a per-strike seed so it flickers.
+  const cam = view.cam;
+  if (!cam) return;
+  let nearest = null;
+  let nearestDepth = Infinity;
+  for (const storm of world.storms) {
+    const d = depthOf(cam, storm);
+    if (d > 0 && d < nearestDepth) {
+      nearest = storm;
+      nearestDepth = d;
+    }
+  }
+  if (!nearest) return;
+  const top = projectPoint(cam, view.focal, w, h, nearest.x, nearest.y + 30, nearest.z);
+  const foot = projectPoint(cam, view.focal, w, h, nearest.x + 60, 0, nearest.z + 40);
+  if (!top || !foot) return;
+  const seed = Math.floor(time * 7) * 131.7;
+  ctx.save();
+  ctx.strokeStyle = `rgba(240,246,255,${0.85 * bolt})`;
+  ctx.shadowColor = '#cfe2ff';
+  ctx.shadowBlur = 16;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y);
+  const steps = 6;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const jitter = Math.sin(seed + i * 57.3) * 26 * (1 - Math.abs(t - 0.5));
+    ctx.lineTo(top.x + (foot.x - top.x) * t + jitter, top.y + (foot.y - top.y) * t);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// One gold spark from a gate burst: a glowing dot that shrinks and
+// fades over its short life.
+function drawGateSpark(view, cam, spark, sortie) {
+  const { ctx, focal, w, h } = view;
+  const p = projectPoint(cam, focal, w, h, spark.x, spark.y, spark.z);
+  if (!p) return;
+  const age = sortie.elapsed - spark.born;
+  const life = Math.max(0, 1 - age / 0.9);
+  const r = Math.max(1, p.scale * 0.55 * life + 0.8);
+  ctx.save();
+  ctx.globalAlpha = life;
+  ctx.fillStyle = '#ffe066';
+  ctx.shadowColor = '#ffae00';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function depthOf(cam, p) {
@@ -214,7 +290,7 @@ function groundQuad(view, cam, halfWidth, zNear, zFar, y, fill) {
   return true;
 }
 
-function drawRunway(view, cam) {
+function drawRunway(view, cam, sortie) {
   const { ctx, focal, w, h } = view;
   const y = RUNWAY.altitude + 0.25;
   const hw = RUNWAY.width / 2;
@@ -262,6 +338,51 @@ function drawRunway(view, cam) {
       ctx.shadowBlur = 0;
     }
   }
+  // Approach lights: a white centreline trail reaching out from the
+  // threshold toward an arriving aeroplane.
+  for (let i = 0; i < 5; i++) {
+    const p = projectPoint(cam, focal, w, h, RUNWAY.x, y + 0.4, RUNWAY.zNear + 34 + i * 32);
+    if (!p) continue;
+    const r = Math.max(1.3, p.scale * 0.55);
+    ctx.fillStyle = '#f4f9ff';
+    ctx.shadowColor = '#dfeaff';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  drawPapiLights(view, cam, sortie);
+}
+
+// PAPI: four boxes beside the threshold that burn white or red by the
+// aeroplane's height against a 4.5° glidepath — two white, two red is
+// on the slope. Off the final leg they idle at two-and-two.
+function drawPapiLights(view, cam, sortie) {
+  const { ctx, focal, w, h } = view;
+  const y = RUNWAY.altitude + 0.9;
+  let whites = 2;
+  if (sortie && sortie.phase === PHASE.FINAL) {
+    const plane = sortie.plane;
+    const dist = Math.max(40, plane.z - RUNWAY.zNear);
+    const idealY = RUNWAY.altitude + dist * Math.tan((4.5 * Math.PI) / 180);
+    const diff = plane.y - idealY;
+    whites = diff > 12 ? 4 : diff > 4 ? 3 : diff > -4 ? 2 : diff > -12 ? 1 : 0;
+  }
+  for (let i = 0; i < 4; i++) {
+    const p = projectPoint(cam, focal, w, h, RUNWAY.x - RUNWAY.width / 2 - 9 - i * 4, y, RUNWAY.zNear - 16);
+    if (!p) continue;
+    const white = i < whites;
+    const color = white ? '#fff6da' : '#ff4b3e';
+    const r = Math.max(1.4, p.scale * 0.6);
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 9;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
 }
 
 // A gate in the sky. The next one burns gold; flown ones fade green.
@@ -292,6 +413,18 @@ function drawRing(view, cam, ring, sortie, time) {
     stroke = 'rgba(96,230,140,0.55)';
   }
   ctx.save();
+  if (isNext) {
+    // Inner glow: a soft gold disc inside the gate so the target reads
+    // as a place to fly *through*, not just a line in the sky.
+    const inner = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, r);
+    inner.addColorStop(0, 'rgba(255,214,90,0.12)');
+    inner.addColorStop(0.75, 'rgba(255,190,60,0.05)');
+    inner.addColorStop(1, 'rgba(255,190,60,0)');
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, rx, r, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (glow) {
     ctx.shadowColor = glow;
     ctx.shadowBlur = 22;
@@ -302,6 +435,25 @@ function drawRing(view, cam, ring, sortie, time) {
   ctx.ellipse(p.x, p.y, rx, r, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.shadowBlur = 0;
+  if (isNext) {
+    // A bright core line on the rim, so the gate burns against the sky.
+    ctx.strokeStyle = 'rgba(255,246,205,0.95)';
+    ctx.lineWidth = Math.max(1.2, r * 0.05);
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, rx, r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // Sparkles travelling the rim, like the gate is charged.
+    ctx.fillStyle = '#fff3b0';
+    ctx.shadowColor = '#ffae00';
+    ctx.shadowBlur = 9;
+    for (let i = 0; i < 6; i++) {
+      const a = time * 1.7 + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.arc(p.x + Math.cos(a) * rx, p.y + Math.sin(a) * r, Math.max(1.4, r * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
   ctx.strokeStyle = 'rgba(20,40,60,0.35)';
   ctx.lineWidth = Math.max(1, r * 0.045);
   ctx.beginPath();
@@ -355,13 +507,15 @@ function drawCloud(view, cam, item, time) {
   void time;
 }
 
-// Rain streaks while the airframe is being beaten by a storm cell.
-function drawRain(view, time) {
+// Rain streaks while the airframe is being beaten by a storm cell;
+// the harder the cell hits, the thicker the rain drives.
+function drawRain(view, time, shake = 1) {
   const { ctx, w, h } = view;
-  ctx.strokeStyle = 'rgba(210,230,245,0.4)';
+  ctx.strokeStyle = `rgba(210,230,245,${0.3 + 0.25 * shake})`;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  for (let i = 0; i < 110; i++) {
+  const streaks = Math.round(110 + shake * 170);
+  for (let i = 0; i < streaks; i++) {
     const seed = i * 173.3;
     const x = ((seed * 7 + time * 620) % (w + 80)) - 40;
     const y = ((seed * 13 + time * 980) % (h + 60)) - 30;

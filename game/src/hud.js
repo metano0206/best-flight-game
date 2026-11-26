@@ -3,7 +3,7 @@
 // chevron to the next objective, banners and score popups, and the lit
 // instrument panel along the bottom of the screen.
 
-import { PHASE, toFeet, toHeadingDeg, toKnots } from './flight-model.js';
+import { PHASE, flightRating, toFeet, toHeadingDeg, toKnots } from './flight-model.js';
 import { RUNWAY } from './world.js';
 import { projectPoint } from './render-scene.js';
 
@@ -15,25 +15,43 @@ const LCD = 'rgba(8,22,34,0.72)';
 
 export function drawHud(ctx, view, sortie) {
   const p = sortie.plane;
-  drawReadout(ctx, 26, 22, 'ALT', `${toFeet(p.y)} FT`);
-  drawReadout(ctx, 176, 22, 'SPD', `${toKnots(p.speed)} KT`);
-  drawReadout(ctx, 326, 22, 'HDG', `${String(toHeadingDeg(p.heading)).padStart(3, '0')}°`);
+  drawReadout(ctx, 20, 20, 'ALT', `${toFeet(p.y)} FT`);
+  drawReadout(ctx, 182, 20, 'SPD', `${toKnots(p.speed)} KT`);
+  drawReadout(ctx, 344, 20, 'HDG', `${String(toHeadingDeg(p.heading)).padStart(3, '0')}°`);
 
   // Score and progress, centred.
   ctx.textAlign = 'center';
   ctx.fillStyle = LCD;
-  roundRect(ctx, view.w / 2 - 130, 22, 260, 56, 8);
+  roundRect(ctx, view.w / 2 - 140, 20, 280, 62, 8);
   ctx.fill();
   ctx.fillStyle = INK;
-  ctx.font = '700 25px system-ui, sans-serif';
+  ctx.font = '700 26px system-ui, sans-serif';
   ctx.fillText(`SCORE ${sortie.score}`, view.w / 2, 50);
   ctx.font = '600 14px system-ui, sans-serif';
   ctx.fillStyle = AMBER;
-  const progress =
+  const pad2 = (n) => String(n).padStart(2, '0');
+  let progress =
     sortie.phase === PHASE.FINAL || sortie.phase === PHASE.LANDED
       ? 'ALL RINGS FLOWN'
-      : `RING ${Math.min(sortie.nextRing + 1, sortie.rings.length)} / ${sortie.rings.length}`;
-  ctx.fillText(progress, view.w / 2, 70);
+      : `RING ${pad2(Math.min(sortie.nextRing + 1, sortie.rings.length))} / ${pad2(sortie.rings.length)}`;
+  if (sortie.combo >= 2 && sortie.phase === PHASE.FLYING) progress += `  ·  COMBO ×${sortie.combo}`;
+  ctx.fillText(progress, view.w / 2, 72);
+
+  // On the final leg the strip itself becomes the message.
+  if (sortie.phase === PHASE.FINAL) {
+    ctx.font = '800 17px system-ui, sans-serif';
+    const label = 'FINAL APPROACH';
+    const tw = ctx.measureText(label).width + 36;
+    ctx.fillStyle = 'rgba(10,38,24,0.8)';
+    roundRect(ctx, view.w / 2 - tw / 2, 146, tw, 30, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#57d977';
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, view.w / 2 - tw / 2, 146, tw, 30, 8);
+    ctx.stroke();
+    ctx.fillStyle = '#a9f2bd';
+    ctx.fillText(label, view.w / 2, 168);
+  }
 
   drawBar(ctx, view.w - 296, 26, 'FUEL', p.fuel, p.fuel < 25 ? '#ff5347' : '#57d977');
   drawBar(ctx, view.w - 296, 54, 'HULL', 100 - p.damage, p.damage > 55 ? '#ff5347' : '#ffc45e');
@@ -52,14 +70,14 @@ export function drawHud(ctx, view, sortie) {
 
 function drawReadout(ctx, x, y, label, value) {
   ctx.fillStyle = LCD;
-  roundRect(ctx, x, y, 138, 56, 8);
+  roundRect(ctx, x, y, 150, 62, 8);
   ctx.fill();
   ctx.fillStyle = AMBER;
-  ctx.font = '600 12px system-ui, sans-serif';
-  ctx.fillText(label, x + 12, y + 19);
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText(label, x + 13, y + 20);
   ctx.fillStyle = INK;
-  ctx.font = '700 24px system-ui, sans-serif';
-  ctx.fillText(value, x + 12, y + 46);
+  ctx.font = '700 29px system-ui, sans-serif';
+  ctx.fillText(value, x + 13, y + 52);
 }
 
 function drawBar(ctx, x, y, label, pct, color) {
@@ -154,16 +172,18 @@ export function drawGuidance(ctx, view, sortie, time) {
     ctx.textAlign = 'left';
   }
 
-  // Warnings.
+  // Warnings. On final they drop a row so they clear the
+  // FINAL APPROACH pill the HUD hangs under the message banner.
   ctx.textAlign = 'center';
+  const warnShift = sortie.phase === PHASE.FINAL ? 30 : 0;
   if (p.speed < 27 && sortie.phase === PHASE.FLYING) {
-    blinkText(ctx, w / 2, 168, 'STALL', '#ff5347', time);
+    blinkText(ctx, w / 2, 168 + warnShift, 'STALL', '#ff5347', time);
   }
   if (p.fuel < 25 && p.fuel > 0 && (sortie.phase === PHASE.FLYING || sortie.phase === PHASE.FINAL)) {
-    blinkText(ctx, w / 2, 196, 'LOW FUEL', '#ff5347', time);
+    blinkText(ctx, w / 2, 196 + warnShift, 'LOW FUEL', '#ff5347', time);
   }
   if (p.damage > 55 && sortie.phase !== PHASE.CRASHED) {
-    blinkText(ctx, w / 2, 224, 'HULL CRITICAL', '#ff5347', time);
+    blinkText(ctx, w / 2, 224 + warnShift, 'HULL CRITICAL', '#ff5347', time);
   }
   ctx.textAlign = 'left';
 }
@@ -318,6 +338,31 @@ function drawHorizonGauge(ctx, x, y, r, plane) {
   ctx.moveTo(-r, pitchPx);
   ctx.lineTo(r, pitchPx);
   ctx.stroke();
+  // Pitch ladder: rungs ten and twenty degrees either side of level.
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 1.6;
+  for (const off of [-46, -23, 23, 46]) {
+    const half = off % 46 === 0 ? 11 : 17;
+    ctx.beginPath();
+    ctx.moveTo(-half, pitchPx + off);
+    ctx.lineTo(half, pitchPx + off);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Roll pointer: rides the bezel against the bank.
+  const rollA = -Math.PI / 2 - plane.bank;
+  const px = x + Math.cos(rollA) * (r - 11);
+  const py = y + Math.sin(rollA) * (r - 11);
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(rollA + Math.PI / 2);
+  ctx.fillStyle = '#ffd34d';
+  ctx.beginPath();
+  ctx.moveTo(0, 6);
+  ctx.lineTo(-4.5, -3);
+  ctx.lineTo(4.5, -3);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
   // The label again, over the horizon disc where the face's own was covered.
   ctx.fillStyle = AMBER;
@@ -442,16 +487,22 @@ export function drawEndOverlay(ctx, view, sortie) {
   ctx.fillText(sortie.endReason, w / 2, 232);
   ctx.font = '700 30px system-ui, sans-serif';
   ctx.fillStyle = '#ffd34d';
-  ctx.fillText(`SCORE ${sortie.score}`, w / 2, 292);
+  ctx.fillText(`SCORE ${sortie.score}`, w / 2, 288);
+  // The grade, big enough to screenshot.
+  ctx.font = '800 25px system-ui, sans-serif';
+  ctx.fillStyle = '#ffc45e';
+  ctx.fillText(`FLIGHT RATING — ${flightRating(sortie)}`, w / 2, 326);
   ctx.fillStyle = 'rgba(234,244,255,0.92)';
   ctx.font = '16px system-ui, sans-serif';
   const ringsFlown = sortie.rings.filter((r) => r.state === 'passed').length;
-  ctx.fillText(`Rings flown: ${ringsFlown} / ${sortie.rings.length}`, w / 2, 330);
-  if (landed) ctx.fillText(`Landing bonus: ${sortie.landingBonus} (smoothness and fuel saved)`, w / 2, 356);
-  ctx.fillText(`Hull damage: ${Math.round(sortie.plane.damage)}% · Fuel left: ${Math.round(sortie.plane.fuel)}%`, w / 2, 382);
+  ctx.fillText(`Rings flown: ${ringsFlown} / ${sortie.rings.length} · Ring score: ${sortie.ringScore}`, w / 2, 360);
+  if (landed) {
+    ctx.fillText(`Touchdown: ${sortie.touchdownQuality} · Landing bonus: ${sortie.landingBonus}`, w / 2, 386);
+  }
+  ctx.fillText(`Hull damage: ${Math.round(sortie.plane.damage)}% · Fuel left: ${Math.round(sortie.plane.fuel)}%`, w / 2, 412);
   ctx.fillStyle = '#ffd34d';
   ctx.font = '800 22px system-ui, sans-serif';
-  ctx.fillText('PRESS ENTER TO FLY AGAIN', w / 2, 436);
+  ctx.fillText('PRESS ENTER TO FLY AGAIN', w / 2, 462);
   ctx.textAlign = 'left';
 }
 
