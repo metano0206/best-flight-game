@@ -132,14 +132,19 @@ export function stepSortie(sortie, input, dt, storms) {
         sortie.score += gained;
         sortie.ringScore += gained;
         p.fuel = Math.min(100, p.fuel + 9);
+        // The award reads in two lines: what the gate itself paid,
+        // then what the streak added — so the moment explains the
+        // scoring at a glance. The streak count itself also rides in
+        // the HUD's progress line while it lasts.
         sortie.popups.push({
-          text: `${grade.tier} +${gained}`,
-          x: ring.x, y: ring.y + 20, z: ring.z, born: sortie.elapsed,
+          text: `${grade.tier} PASS +${grade.points}`,
+          x: ring.x, y: ring.y + 48, z: ring.z, born: sortie.elapsed,
         });
-        if (sortie.combo >= 3) {
+        if (comboBonus > 0) {
           sortie.popups.push({
-            text: `COMBO ×${sortie.combo}`,
-            x: ring.x, y: ring.y + 42, z: ring.z, born: sortie.elapsed,
+            text: `COMBO BONUS +${comboBonus}`,
+            style: 'bonus',
+            x: ring.x, y: ring.y + 24, z: ring.z, born: sortie.elapsed,
           });
         }
         burstGateSparks(sortie, ring);

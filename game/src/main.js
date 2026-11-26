@@ -8,7 +8,7 @@ import { PHASE, createSortie, stepSortie } from './flight-model.js';
 import { drawEndOverlay, drawGuidance, drawHud, drawInstrumentPanel, drawTitleOverlay } from './hud.js';
 import { createInput } from './input.js';
 import { drawScene } from './render-scene.js';
-import { applyShotScene, shotNameFromUrl } from './shots.js';
+import { applyShotScene, shotNameFromUrl } from './screenshot-scenes.js';
 import { createClouds, createCourse, createStorms } from './world.js';
 
 const canvas = document.getElementById('screen');
@@ -57,7 +57,14 @@ function handleEvents(events) {
 function render(time) {
   drawScene(view, sortie, world, time);
   const plane = sortie.plane;
-  drawAircraft(ctx, view.w / 2, view.h * 0.54, plane, time);
+  // A whisper of camera life at speed: the frame trembles almost
+  // imperceptibly once the tourer is wound up, and sits still when
+  // she is slow. (In screenshot scenes the clock is fixed and the
+  // speeds modest, so the stills stay exactly composed.)
+  const fast = Math.max(0, Math.min(1, (plane.speed - 74) / 26));
+  const vibX = Math.sin(time * 43) * 1.15 * fast;
+  const vibY = Math.cos(time * 37) * 0.85 * fast;
+  drawAircraft(ctx, view.w / 2 + vibX, view.h * 0.565 + vibY, plane, time);
   drawHud(ctx, view, sortie);
   if (sortie.phase === PHASE.FLYING || sortie.phase === PHASE.FINAL) {
     drawGuidance(ctx, view, sortie, time);

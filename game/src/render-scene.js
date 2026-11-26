@@ -10,7 +10,9 @@ const SEA = [58, 110, 150];
 
 // Build the camera that trails the plane: behind, a little above,
 // pitching and rolling with it but lazier, so the world feels steady.
-export function createCamera(plane) {
+// On the final approach the camera levels off further, holding the
+// runway steadier in the frame while the aeroplane settles.
+export function createCamera(plane, phase) {
   const fx = Math.sin(plane.heading);
   const fz = -Math.cos(plane.heading);
   const pos = {
@@ -19,7 +21,7 @@ export function createCamera(plane) {
     z: plane.z - fz * 19,
   };
   const pitch = plane.pitch * 0.55 + 0.05;
-  const roll = plane.bank * 0.45;
+  const roll = plane.bank * (phase === PHASE.FINAL ? 0.3 : 0.45);
   // Orthonormal basis: fwd, right, up.
   const fwd = {
     x: Math.sin(plane.heading) * Math.cos(pitch),
@@ -72,7 +74,7 @@ function mixFog(rgb, depth) {
 export function drawScene(view, sortie, world, time) {
   const { ctx, w, h, focal } = view;
   const plane = sortie.plane;
-  const cam = createCamera(plane);
+  const cam = createCamera(plane, sortie.phase);
   view.cam = cam;
 
   drawSky(view, cam, time);
@@ -112,7 +114,9 @@ function drawStormMood(view, world, time, shake) {
   ctx.fillRect(0, 0, w, h);
   const bolt = lightningIntensity(time);
   if (bolt < 0.22) return;
-  ctx.fillStyle = `rgba(216,230,255,${0.4 * bolt})`;
+  // The wash is kept gentle: the strike should light the scene, not
+  // bleach it — the HUD and the aeroplane must stay readable through it.
+  ctx.fillStyle = `rgba(216,230,255,${0.26 * bolt})`;
   ctx.fillRect(0, 0, w, h);
   // The bolt itself: a jagged tear from the nearest cell's heart down
   // toward the ground, re-drawn from a per-strike seed so it flickers.
@@ -131,6 +135,14 @@ function drawStormMood(view, world, time, shake) {
   const top = projectPoint(cam, view.focal, w, h, nearest.x, nearest.y + 30, nearest.z);
   const foot = projectPoint(cam, view.focal, w, h, nearest.x + 60, 0, nearest.z + 40);
   if (!top || !foot) return;
+  // Keep the tear of light off the aeroplane's silhouette at centre:
+  // a strike that lands behind the plane reads as a flash on the
+  // airframe and muddies its outline, so step it sideways on screen.
+  if (Math.abs(top.x - w / 2) < 210) {
+    const shift = top.x < w / 2 ? -200 : 200;
+    top.x += shift;
+    foot.x += shift;
+  }
   const seed = Math.floor(time * 7) * 131.7;
   ctx.save();
   ctx.strokeStyle = `rgba(240,246,255,${0.85 * bolt})`;
@@ -245,7 +257,20 @@ function drawTerrain(view, cam) {
       const cx = (a.x + d2.x) / 2;
       const cz = (a.z + d2.z) / 2;
       const depth = (a.p.depth + d2.p.depth) / 2;
-      ctx.fillStyle = mixFog(terrainColor(cx, cz), depth);
+      // Slope shading: the sun sits to the west, so a face that falls
+      // away eastward darkens and one that rises toward the light
+      // brightens. It gives the mid-ground ridges a relief the flat
+      // patchwork lacks, while the fog still flattens the far layers.
+      const westH = (a.y + d1.y) / 2;
+      const eastH = (b.y + d2.y) / 2;
+      const shade = 1 - Math.max(-0.09, Math.min(0.09, (westH - eastH) * 0.0035));
+      const base = terrainColor(cx, cz);
+      const lit = [
+        Math.min(255, base[0] * shade),
+        Math.min(255, base[1] * shade),
+        Math.min(255, base[2] * shade),
+      ];
+      ctx.fillStyle = mixFog(lit, depth);
       ctx.beginPath();
       ctx.moveTo(a.p.x, a.p.y);
       ctx.lineTo(b.p.x, b.p.y);
@@ -316,7 +341,7 @@ function drawRunway(view, cam, sortie) {
     const a = projectPoint(cam, focal, w, h, RUNWAY.x, y, z0);
     const b = projectPoint(cam, focal, w, h, RUNWAY.x, y, z0 - 24);
     if (!a || !b) continue;
-    ctx.lineWidth = Math.max(1.6, a.scale * 0.85);
+    ctx.lineWidth = Math.max(1.7, a.scale * 1.0);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
@@ -328,7 +353,7 @@ function drawRunway(view, cam, sortie) {
     for (const side of [-1, 1]) {
       const p = projectPoint(cam, focal, w, h, RUNWAY.x + side * (hw + 3), y + 0.4, z);
       if (!p) continue;
-      const r = Math.max(1.2, p.scale * 0.5);
+      const r = Math.max(1.3, p.scale * 0.62);
       ctx.fillStyle = '#ffca6a';
       ctx.shadowColor = '#ffb84d';
       ctx.shadowBlur = 6;
@@ -343,7 +368,7 @@ function drawRunway(view, cam, sortie) {
   for (let i = 0; i < 5; i++) {
     const p = projectPoint(cam, focal, w, h, RUNWAY.x, y + 0.4, RUNWAY.zNear + 34 + i * 32);
     if (!p) continue;
-    const r = Math.max(1.3, p.scale * 0.55);
+    const r = Math.max(1.4, p.scale * 0.68);
     ctx.fillStyle = '#f4f9ff';
     ctx.shadowColor = '#dfeaff';
     ctx.shadowBlur = 8;
@@ -374,10 +399,10 @@ function drawPapiLights(view, cam, sortie) {
     if (!p) continue;
     const white = i < whites;
     const color = white ? '#fff6da' : '#ff4b3e';
-    const r = Math.max(1.4, p.scale * 0.6);
+    const r = Math.max(1.6, p.scale * 0.78);
     ctx.fillStyle = color;
     ctx.shadowColor = color;
-    ctx.shadowBlur = 9;
+    ctx.shadowBlur = 10;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -386,13 +411,23 @@ function drawPapiLights(view, cam, sortie) {
 }
 
 // A gate in the sky. The next one burns gold; flown ones fade green.
+// Gates that are neither next nor near stay quiet: a waiting gate close
+// beside the camera would otherwise swell into a huge pale ellipse at
+// the frame's edge and shout over the one gate that matters.
 function drawRing(view, cam, ring, sortie, time) {
   const { ctx, focal, w, h } = view;
   const p = projectPoint(cam, focal, w, h, ring.x, ring.y, ring.z);
   if (!p || p.depth > 3800) return;
-  const radiusPx = (ring.radius / p.depth) * focal;
+  let radiusPx = (ring.radius / p.depth) * focal;
   if (radiusPx < 3) return;
   const isNext = ring.state === 'next';
+  let fade = 1;
+  if (ring.state === 'waiting') {
+    radiusPx = Math.min(radiusPx, 50);
+    fade = p.depth > 1500 ? Math.max(0.3, 1 - (p.depth - 1500) / 2200) : 0.62;
+  } else if (ring.state === 'passed') {
+    fade = p.depth > 1200 ? Math.max(0.18, 1 - (p.depth - 1200) / 1800) : 1;
+  }
   const pulse = isNext ? 1 + Math.sin(time * 5) * 0.05 : 1;
   const r = radiusPx * pulse;
   // Foreshorten by how squarely the gate faces the camera: a gate seen
@@ -413,6 +448,7 @@ function drawRing(view, cam, ring, sortie, time) {
     stroke = 'rgba(96,230,140,0.55)';
   }
   ctx.save();
+  ctx.globalAlpha = fade;
   if (isNext) {
     // Inner glow: a soft gold disc inside the gate so the target reads
     // as a place to fly *through*, not just a line in the sky.

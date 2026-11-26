@@ -164,10 +164,21 @@ export function drawGuidance(ctx, view, sortie, time) {
     const sp = projectPoint(view.cam, view.focal, w, h, pop.x, pop.y + age * 14, pop.z);
     if (!sp) continue;
     ctx.globalAlpha = Math.max(0, 1 - age / 1.6);
-    ctx.fillStyle = '#ffe066';
-    ctx.font = '800 27px system-ui, sans-serif';
+    // A soft dark halo keeps the gold lettering legible over bright
+    // sky and pale terrain alike; the bonus line sits a step down the
+    // hierarchy — smaller, paler — under the award it belongs to.
+    ctx.shadowColor = 'rgba(8,18,28,0.65)';
+    ctx.shadowBlur = 7;
+    if (pop.style === 'bonus') {
+      ctx.fillStyle = '#ffd9a0';
+      ctx.font = '700 19px system-ui, sans-serif';
+    } else {
+      ctx.fillStyle = '#ffe066';
+      ctx.font = '800 27px system-ui, sans-serif';
+    }
     ctx.textAlign = 'center';
     ctx.fillText(pop.text, sp.x, sp.y);
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
   }

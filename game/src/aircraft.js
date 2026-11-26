@@ -7,8 +7,12 @@
 // the beacon; in screenshot scenes it is a fixed value, so the render
 // is deterministic.
 export function drawAircraft(ctx, cx, cy, plane, time) {
-  const shakeX = plane.shake > 0.05 ? Math.sin(time * 61) * 7 * plane.shake : 0;
-  const shakeY = plane.shake > 0.05 ? Math.cos(time * 53) * 5 * plane.shake : 0;
+  // Turbulence: a quick small shudder riding on a slow, gentle drift,
+  // so the airframe feels pushed around rather than vibrated in place.
+  const shakeX =
+    plane.shake > 0.05 ? Math.sin(time * 47) * 4.2 * plane.shake + Math.sin(time * 1.7) * 2.6 * plane.shake : 0;
+  const shakeY =
+    plane.shake > 0.05 ? Math.cos(time * 39) * 3.0 * plane.shake + Math.cos(time * 1.3) * 2.0 * plane.shake : 0;
   ctx.save();
   ctx.translate(cx + shakeX, cy + shakeY + plane.pitch * 130);
   ctx.rotate(plane.bank * 0.82);
@@ -48,6 +52,16 @@ function drawMainWing(ctx) {
   ctx.fill();
   ctx.strokeStyle = 'rgba(60,50,30,0.35)';
   ctx.lineWidth = 1.4;
+  ctx.stroke();
+  // A bright leading edge so the wing's line catches the sun and the
+  // aeroplane reads before any of its smaller effects do.
+  ctx.strokeStyle = 'rgba(255,252,238,0.6)';
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.moveTo(-152, 26);
+  ctx.lineTo(-30, 6);
+  ctx.lineTo(30, 6);
+  ctx.lineTo(152, 26);
   ctx.stroke();
   // Aileron hinge lines.
   ctx.strokeStyle = 'rgba(60,50,30,0.25)';
@@ -101,6 +115,24 @@ function drawFuselage(ctx, time) {
   ctx.quadraticCurveTo(0, 96, -13, 88);
   ctx.closePath();
   ctx.fill();
+  // Form shading: a cool wash down the shadow side, then a pale rim
+  // of skylight along that same edge, so the cream body separates
+  // from bright sky and dark weather alike.
+  const shade = ctx.createLinearGradient(-14, 0, 16, 0);
+  shade.addColorStop(0, 'rgba(70,90,120,0)');
+  shade.addColorStop(0.72, 'rgba(70,90,120,0.05)');
+  shade.addColorStop(1, 'rgba(70,90,120,0.20)');
+  ctx.fillStyle = shade;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,250,230,0.4)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(168,208,248,0.55)';
+  ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  ctx.moveTo(10.5, -40);
+  ctx.quadraticCurveTo(16.5, 20, 12.5, 84);
+  ctx.stroke();
   // Cheatline stripe.
   ctx.fillStyle = 'rgba(23,126,122,0.85)';
   ctx.beginPath();
@@ -169,7 +201,7 @@ function drawPropeller(ctx, time) {
     ctx.stroke();
   }
   // A faint arc where the blade tips sweep, catching the light.
-  ctx.strokeStyle = 'rgba(240,244,248,0.20)';
+  ctx.strokeStyle = 'rgba(240,244,248,0.10)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(0, cy, r * 0.97, r * 0.9, 0, Math.PI * 1.15, Math.PI * 1.65);
@@ -191,7 +223,7 @@ function drawExhaust(ctx, plane, time) {
     const x = Math.sin(time * 9 + i * 2.4) * 3;
     const y = 66 + phase * 30;
     const r = 3 + phase * 7;
-    ctx.fillStyle = `rgba(200,205,200,${0.13 * strength * (1 - phase)})`;
+    ctx.fillStyle = `rgba(200,205,200,${0.08 * strength * (1 - phase)})`;
     ctx.beginPath();
     ctx.ellipse(x, y, r * 0.8, r, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -217,20 +249,21 @@ function drawGear(ctx) {
 }
 
 // Navigation lights: red port, green starboard, white tail beacon.
-// Each lamp wears a soft halo so it reads at screenshot size.
+// Each lamp wears a small halo — kept modest, so the lamps accent the
+// airframe instead of competing with it and the gates.
 function drawLights(ctx, time) {
   const blink = Math.sin(time * 4.2) > 0.55;
   const dot = (x, y, color, r) => {
-    const halo = ctx.createRadialGradient(x, y, 0.5, x, y, r * 3.4);
-    halo.addColorStop(0, color + '55');
+    const halo = ctx.createRadialGradient(x, y, 0.5, x, y, r * 2.4);
+    halo.addColorStop(0, color + '44');
     halo.addColorStop(1, color + '00');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(x, y, r * 3.4, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 2.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = color;
     ctx.shadowColor = color;
-    ctx.shadowBlur = 9;
+    ctx.shadowBlur = 6;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();

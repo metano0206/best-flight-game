@@ -54,7 +54,7 @@ Deterministic screenshot scenes are available for review:
   runway, rings, clouds and storms, rain.
 - `game/src/aircraft.js` — the chase-view aeroplane drawing.
 - `game/src/hud.js` — HUD readouts and the six-gauge instrument panel.
-- `game/src/input.js`, `game/src/audio.js`, `game/src/shots.js` —
+- `game/src/input.js`, `game/src/audio.js`, `game/src/screenshot-scenes.js` —
   controls, the WebAudio synth, and the deterministic shot scenes.
 - `screenshots/` — the four review stills named in `shots.json`.
 

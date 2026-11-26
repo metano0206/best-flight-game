@@ -1,4 +1,4 @@
-// shots.js — deterministic scenes for the maker's screenshots.
+// screenshot-scenes.js — deterministic scenes for the maker's screenshots.
 // Opening the game with ?shot=<name> freezes one composed moment of
 // flight (the same moment every time), so screenshots are real renders
 // of the game's own code that can be re-taken identically.
@@ -36,13 +36,15 @@ export function applyShotScene(sortie, name) {
       p.throttle = 0.72;
       p.fuel = 71;
       p.damage = 6;
-      // The gate just flown was a PERFECT: its grade popup is still
-      // rising ahead (popups anchor to the world where they were
-      // earned, and the last gate is already behind the camera), the
-      // combo note hangs above it, and gold sparks from the burst are
-      // still drifting around the next gate's rim.
-      sortie.popups.push({ text: 'PERFECT +475', x: target.x, y: target.y + 30, z: target.z + 36, born: 33.6 });
-      sortie.popups.push({ text: 'COMBO ×3', x: target.x, y: target.y + 50, z: target.z + 36, born: 33.6 });
+      // The gate just flown was a PERFECT: its award is still rising
+      // ahead in the game's two-line form — the grade and its points,
+      // then the streak's bonus under it (popups anchor to the world
+      // where they were earned, and the last gate is already behind
+      // the camera) — and gold sparks from the burst are still
+      // drifting around the next gate's rim. No banner here: the HUD
+      // strip already carries the ring count and the streak.
+      sortie.popups.push({ text: 'PERFECT PASS +400', x: target.x, y: target.y + 64, z: target.z + 36, born: 33.6 });
+      sortie.popups.push({ text: 'COMBO BONUS +75', style: 'bonus', x: target.x, y: target.y + 40, z: target.z + 36, born: 33.6 });
       for (let i = 0; i < 14; i++) {
         const a = (i / 14) * Math.PI * 2 + 0.3;
         const spread = target.radius * (0.7 + (i % 3) * 0.22);
@@ -54,7 +56,6 @@ export function applyShotScene(sortie, name) {
           born: 33.82,
         });
       }
-      setMessage(sortie, 'RING 4 OF 10', 99);
       return 2.0;
     }
     case 'storm': {
@@ -75,7 +76,9 @@ export function applyShotScene(sortie, name) {
       p.damage = 38;
       p.shake = 0.9;
       setMessage(sortie, 'TURBULENCE — AIRFRAME TAKING DAMAGE', 99);
-      return 3.1;
+      // The clock is picked so a strike is on the frame but the flash
+      // sits mid-pulse — lit, not bleached.
+      return 3.44;
     }
     case 'landing': {
       sortie.phase = PHASE.FINAL;
@@ -83,11 +86,14 @@ export function applyShotScene(sortie, name) {
       sortie.nextRing = rings.length;
       sortie.score = 2850;
       sortie.elapsed = 96;
-      p.x = 4;
-      p.y = 34;
-      p.z = 1330;
+      // A touch closer, lower and a hair off the centreline, easing
+      // back onto it — the strip fills more of the frame and the
+      // aeroplane reads as flying the approach, not parked on it.
+      p.x = 14;
+      p.y = 29;
+      p.z = 1288;
       p.heading = -0.01;
-      p.bank = 0.02;
+      p.bank = 0.07;
       p.pitch = -0.045;
       p.speed = 33;
       p.throttle = 0.3;
@@ -98,16 +104,19 @@ export function applyShotScene(sortie, name) {
     }
     case 'cover':
     default: {
-      // The title scene: airborne, first ring ahead and burning gold.
+      // The title scene: airborne and banked toward the first gate,
+      // which hangs above and ahead of the nose — close enough to
+      // loom (a third again larger on screen than a distant speck),
+      // clear of the fuselage behind it.
       sortie.phase = PHASE.TITLE;
       rings.forEach((r, i) => (r.state = i === 0 ? 'next' : 'waiting'));
       sortie.nextRing = 0;
-      p.x = 90;
-      p.y = 174;
-      p.z = 660;
-      p.heading = 0.28;
+      p.x = 40;
+      p.y = 155;
+      p.z = 490;
+      p.heading = 0.2;
       p.bank = 0.52;
-      p.pitch = 0.05;
+      p.pitch = -0.01;
       p.speed = 55;
       p.throttle = 0.68;
       p.fuel = 96;
