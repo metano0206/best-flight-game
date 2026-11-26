@@ -1,0 +1,372 @@
+// render-scene.js — the world through the windscreen: sky, sea, the
+// island's patchwork terrain, the ring course, storm cells and the home
+// runway, all projected from a chase camera that follows the aeroplane.
+
+import { RUNWAY, terrainColor, terrainHeight } from './world.js';
+
+const FOG = [207, 224, 238];
+const SEA = [58, 110, 150];
+
+// Build the camera that trails the plane: behind, a little above,
+// pitching and rolling with it but lazier, so the world feels steady.
+export function createCamera(plane) {
+  const fx = Math.sin(plane.heading);
+  const fz = -Math.cos(plane.heading);
+  const pos = {
+    x: plane.x - fx * 19,
+    y: plane.y + 7.5,
+    z: plane.z - fz * 19,
+  };
+  const pitch = plane.pitch * 0.55 + 0.05;
+  const roll = plane.bank * 0.45;
+  // Orthonormal basis: fwd, right, up.
+  const fwd = {
+    x: Math.sin(plane.heading) * Math.cos(pitch),
+    y: Math.sin(pitch),
+    z: -Math.cos(plane.heading) * Math.cos(pitch),
+  };
+  let right = { x: Math.cos(plane.heading), y: 0, z: Math.sin(plane.heading) };
+  let up = cross(right, fwd);
+  // Roll the right/up pair around the forward axis.
+  const cr = Math.cos(roll);
+  const sr = Math.sin(roll);
+  const rolledRight = add(scale(right, cr), scale(up, sr));
+  const rolledUp = add(scale(right, -sr), scale(up, cr));
+  right = rolledRight;
+  up = rolledUp;
+  return { pos, fwd, right, up, pitch, roll };
+}
+
+function cross(a, b) {
+  return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+}
+function add(a, b) {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+function scale(a, s) {
+  return { x: a.x * s, y: a.y * s, z: a.z * s };
+}
+
+// Project a world point. Returns {x, y, depth, scale} or null when the
+// point sits behind the camera.
+export function projectPoint(cam, focal, w, h, x, y, z) {
+  const dx = x - cam.pos.x;
+  const dy = y - cam.pos.y;
+  const dz = z - cam.pos.z;
+  const cz = dx * cam.fwd.x + dy * cam.fwd.y + dz * cam.fwd.z;
+  if (cz < 4) return null;
+  const cx = dx * cam.right.x + dy * cam.right.y + dz * cam.right.z;
+  const cy = dx * cam.up.x + dy * cam.up.y + dz * cam.up.z;
+  return { x: w / 2 + (cx / cz) * focal, y: h / 2 - (cy / cz) * focal, depth: cz, scale: focal / cz };
+}
+
+function mixFog(rgb, depth) {
+  const f = Math.min(0.72, Math.pow(depth / 4300, 1.25));
+  return `rgb(${Math.round(rgb[0] + (FOG[0] - rgb[0]) * f)},${Math.round(
+    rgb[1] + (FOG[1] - rgb[1]) * f,
+  )},${Math.round(rgb[2] + (FOG[2] - rgb[2]) * f)})`;
+}
+
+// The whole scene, back to front. `view` is {ctx, w, h, focal}.
+export function drawScene(view, sortie, world, time) {
+  const { ctx, w, h, focal } = view;
+  const plane = sortie.plane;
+  const cam = createCamera(plane);
+  view.cam = cam;
+
+  drawSky(view, cam, time);
+  drawTerrain(view, cam);
+  drawGroundShadow(view, cam, plane);
+  drawRunway(view, cam);
+
+  // Everything that floats, far to near, in one sorted pass.
+  const items = [];
+  for (const cloud of world.clouds) items.push({ kind: 'cloud', x: cloud.x, y: cloud.y, z: cloud.z, size: cloud.size, dark: false });
+  for (const storm of world.storms) items.push({ kind: 'cloud', x: storm.x, y: storm.y, z: storm.z, size: storm.radius * 0.85, dark: true });
+  for (const ring of sortie.rings) items.push({ kind: 'ring', x: ring.x, y: ring.y, z: ring.z, ring });
+  items.sort((a, b) => depthOf(cam, b) - depthOf(cam, a));
+  for (const item of items) {
+    if (item.kind === 'cloud') drawCloud(view, cam, item, time);
+    else drawRing(view, cam, item.ring, sortie, time);
+  }
+
+  if (plane.shake > 0.35) drawRain(view, time);
+}
+
+function depthOf(cam, p) {
+  return (p.x - cam.pos.x) * cam.fwd.x + (p.y - cam.pos.y) * cam.fwd.y + (p.z - cam.pos.z) * cam.fwd.z;
+}
+
+function drawSky(view, cam, time) {
+  const { ctx, w, h } = view;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#2c63a8');
+  grad.addColorStop(0.45, '#6ea3d4');
+  grad.addColorStop(0.72, '#c3dcee');
+  grad.addColorStop(1, '#e8f1f8');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Sea base: fill below the horizon line (projected, so it follows
+  // the camera's pitch and roll) with far-fogged water, so the terrain
+  // fan always lands on haze, never on a hard edge.
+  const hl = projectPoint(cam, view.focal, w, h, cam.pos.x + cam.fwd.x * 6000 - cam.right.x * 4200, 0, cam.pos.z + cam.fwd.z * 6000 - cam.right.z * 4200);
+  const hr = projectPoint(cam, view.focal, w, h, cam.pos.x + cam.fwd.x * 6000 + cam.right.x * 4200, 0, cam.pos.z + cam.fwd.z * 6000 + cam.right.z * 4200);
+  ctx.fillStyle = mixFog(SEA, 4300);
+  if (hl && hr) {
+    ctx.beginPath();
+    ctx.moveTo(hl.x, hl.y);
+    ctx.lineTo(hr.x, hr.y);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(0, h * 0.42, w, h * 0.58);
+  }
+
+  // Sun: a fixed direction in the world, drawn when it is ahead.
+  const sunDir = { x: -0.42, y: 0.52, z: -0.74 };
+  const p = projectPoint(cam, view.focal, w, h, cam.pos.x + sunDir.x * 5000, cam.pos.y + sunDir.y * 5000, cam.pos.z + sunDir.z * 5000);
+  if (p) {
+    const glow = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 150);
+    glow.addColorStop(0, 'rgba(255,246,200,0.95)');
+    glow.addColorStop(0.25, 'rgba(255,238,170,0.45)');
+    glow.addColorStop(1, 'rgba(255,238,170,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(p.x - 160, p.y - 160, 320, 320);
+    ctx.fillStyle = '#fff7cf';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  void time;
+}
+
+// Terrain as a fan of coloured quads laid over the ground ahead.
+const ROW_DISTANCES = [26, 45, 75, 120, 185, 280, 410, 600, 860, 1220, 1720, 2400, 3300, 4400, 6100];
+const COL_FRACTIONS = [-1.5, -1.1, -0.8, -0.58, -0.4, -0.25, -0.12, 0, 0.12, 0.25, 0.4, 0.58, 0.8, 1.1, 1.5];
+
+function drawTerrain(view, cam) {
+  const { ctx, w, h, focal } = view;
+  const grid = ROW_DISTANCES.map((dist) =>
+    COL_FRACTIONS.map((frac) => {
+      const lat = frac * dist * 1.08;
+      const x = cam.pos.x + cam.fwd.x * dist + cam.right.x * lat;
+      const z = cam.pos.z + cam.fwd.z * dist + cam.right.z * lat;
+      const y = terrainHeight(x, z);
+      const p = projectPoint(cam, focal, w, h, x, y, z);
+      return { p, x, z, y };
+    }),
+  );
+  for (let r = ROW_DISTANCES.length - 2; r >= 0; r--) {
+    for (let c = 0; c < COL_FRACTIONS.length - 1; c++) {
+      const a = grid[r][c];
+      const b = grid[r][c + 1];
+      const d2 = grid[r + 1][c + 1];
+      const d1 = grid[r + 1][c];
+      if (!a.p || !b.p || !d1.p || !d2.p) continue;
+      const cx = (a.x + d2.x) / 2;
+      const cz = (a.z + d2.z) / 2;
+      const depth = (a.p.depth + d2.p.depth) / 2;
+      ctx.fillStyle = mixFog(terrainColor(cx, cz), depth);
+      ctx.beginPath();
+      ctx.moveTo(a.p.x, a.p.y);
+      ctx.lineTo(b.p.x, b.p.y);
+      ctx.lineTo(d2.p.x, d2.p.y);
+      ctx.lineTo(d1.p.x, d1.p.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+}
+
+// A soft blob under the plane so its height reads at a glance.
+function drawGroundShadow(view, cam, plane) {
+  const { ctx, focal, w, h } = view;
+  const gy = terrainHeight(plane.x, plane.z);
+  const p = projectPoint(cam, focal, w, h, plane.x, gy + 0.4, plane.z);
+  if (!p) return;
+  const heightAbove = Math.max(4, plane.y - gy);
+  const rx = Math.min(90, (26 / p.depth) * focal * 0.5 + 8);
+  const alpha = Math.max(0.05, 0.34 - heightAbove / 700);
+  ctx.fillStyle = `rgba(10,20,16,${alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx, rx * 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function groundQuad(view, cam, halfWidth, zNear, zFar, y, fill) {
+  const { ctx, focal, w, h } = view;
+  const corners = [
+    projectPoint(cam, focal, w, h, RUNWAY.x - halfWidth, y, zNear),
+    projectPoint(cam, focal, w, h, RUNWAY.x + halfWidth, y, zNear),
+    projectPoint(cam, focal, w, h, RUNWAY.x + halfWidth, y, zFar),
+    projectPoint(cam, focal, w, h, RUNWAY.x - halfWidth, y, zFar),
+  ];
+  if (corners.some((c) => !c)) return false;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+  ctx.closePath();
+  ctx.fill();
+  return true;
+}
+
+function drawRunway(view, cam) {
+  const { ctx, focal, w, h } = view;
+  const y = RUNWAY.altitude + 0.25;
+  const hw = RUNWAY.width / 2;
+  // Concrete apron first, then the asphalt strip on top of it.
+  groundQuad(view, cam, hw + 13, RUNWAY.zNear + 26, RUNWAY.zFar - 26, y - 0.05, '#77796e');
+  if (!groundQuad(view, cam, hw, RUNWAY.zNear, RUNWAY.zFar, y, '#3d4147')) return;
+
+  // Threshold bars across the near end.
+  ctx.strokeStyle = 'rgba(245,245,240,0.95)';
+  for (const off of [-0.66, -0.22, 0.22, 0.66]) {
+    const a = projectPoint(cam, focal, w, h, RUNWAY.x + off * hw, y, RUNWAY.zNear - 6);
+    const b = projectPoint(cam, focal, w, h, RUNWAY.x + off * hw, y, RUNWAY.zNear - 34);
+    if (!a || !b) continue;
+    ctx.lineWidth = Math.max(1.4, a.scale * 1.5);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  // Centreline dashes.
+  for (let i = 0; i < 7; i++) {
+    const z0 = RUNWAY.zNear - 58 - i * 46;
+    const a = projectPoint(cam, focal, w, h, RUNWAY.x, y, z0);
+    const b = projectPoint(cam, focal, w, h, RUNWAY.x, y, z0 - 24);
+    if (!a || !b) continue;
+    ctx.lineWidth = Math.max(1.6, a.scale * 0.85);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  // Edge lights, lit amber.
+  for (let i = 0; i <= 8; i++) {
+    const z = RUNWAY.zNear - i * 47;
+    for (const side of [-1, 1]) {
+      const p = projectPoint(cam, focal, w, h, RUNWAY.x + side * (hw + 3), y + 0.4, z);
+      if (!p) continue;
+      const r = Math.max(1.2, p.scale * 0.5);
+      ctx.fillStyle = '#ffca6a';
+      ctx.shadowColor = '#ffb84d';
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+}
+
+// A gate in the sky. The next one burns gold; flown ones fade green.
+function drawRing(view, cam, ring, sortie, time) {
+  const { ctx, focal, w, h } = view;
+  const p = projectPoint(cam, focal, w, h, ring.x, ring.y, ring.z);
+  if (!p || p.depth > 3800) return;
+  const radiusPx = (ring.radius / p.depth) * focal;
+  if (radiusPx < 3) return;
+  const isNext = ring.state === 'next';
+  const pulse = isNext ? 1 + Math.sin(time * 5) * 0.05 : 1;
+  const r = radiusPx * pulse;
+  // Foreshorten by how squarely the gate faces the camera: a gate seen
+  // side-on reads as a slit, head-on as a full circle.
+  let vx = cam.pos.x - ring.x;
+  let vz = cam.pos.z - ring.z;
+  const vl = Math.hypot(vx, vz) || 1;
+  vx /= vl;
+  vz /= vl;
+  const facing = Math.abs(vx * (ring.dirX ?? 0) + vz * (ring.dirZ ?? 1));
+  const rx = r * Math.max(0.2, facing);
+  let stroke = 'rgba(150,215,250,0.8)';
+  let glow = null;
+  if (isNext) {
+    stroke = '#ffd34d';
+    glow = '#ffae00';
+  } else if (ring.state === 'passed') {
+    stroke = 'rgba(96,230,140,0.55)';
+  }
+  ctx.save();
+  if (glow) {
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 22;
+  }
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = Math.max(2.5, r * 0.14);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx, r, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(20,40,60,0.35)';
+  ctx.lineWidth = Math.max(1, r * 0.045);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx + Math.max(1.5, r * 0.08), r + Math.max(1.5, r * 0.08), 0, 0, Math.PI * 2);
+  ctx.stroke();
+  if (isNext) {
+    ctx.fillStyle = '#ffd34d';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(2, r * 0.07), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Clouds are billboards: a cluster of soft ellipses at a world point.
+function drawCloud(view, cam, item, time) {
+  const { ctx, focal, w, h } = view;
+  const p = projectPoint(cam, focal, w, h, item.x, item.y, item.z);
+  if (!p || p.depth > 4600) return;
+  const s = Math.min(290, (item.size / p.depth) * focal);
+  if (s < 4) return;
+  const base = item.dark ? '86,96,116' : '255,255,255';
+  // Inside a cell at arm's length the mass fades: rain and shake carry
+  // the storm there, and a solid smudge would only hide the aeroplane.
+  const nearFade = item.dark ? Math.min(1, Math.max(0.3, p.depth / 520)) : 1;
+  const puffs = 9;
+  for (let i = 0; i < puffs; i++) {
+    const ang = (i / puffs) * Math.PI * 2 + item.x * 0.01;
+    const off = s * 0.36;
+    const px = p.x + Math.cos(ang) * off;
+    const py = p.y + Math.sin(ang) * off * 0.3 - s * 0.05;
+    const pr = s * (0.36 + ((i * 37) % 10) / 30);
+    const grad = ctx.createRadialGradient(px, py, pr * 0.1, px, py, pr);
+    grad.addColorStop(0, `rgba(${base},${(item.dark ? 0.5 : 0.55) * nearFade})`);
+    grad.addColorStop(1, `rgba(${base},0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (item.dark) {
+    // A darker heart so the cell reads as weather, not smoke.
+    const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, s * 0.36);
+    grad.addColorStop(0, `rgba(52,60,76,${0.36 * nearFade})`);
+    grad.addColorStop(1, 'rgba(52,60,76,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, s * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  void time;
+}
+
+// Rain streaks while the airframe is being beaten by a storm cell.
+function drawRain(view, time) {
+  const { ctx, w, h } = view;
+  ctx.strokeStyle = 'rgba(210,230,245,0.4)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let i = 0; i < 110; i++) {
+    const seed = i * 173.3;
+    const x = ((seed * 7 + time * 620) % (w + 80)) - 40;
+    const y = ((seed * 13 + time * 980) % (h + 60)) - 30;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 7, y + 22);
+  }
+  ctx.stroke();
+}

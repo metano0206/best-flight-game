@@ -1,0 +1,31 @@
+/* Tailwind Circuit: page chrome. The game itself is drawn on the canvas. */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #0b1622;
+  color: #cfe3f5;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+#stage {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+#screen {
+  width: min(1280px, 100vw);
+  height: auto;
+  aspect-ratio: 1280 / 800;
+  background: #79a6d2;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+  border-radius: 6px;
+  cursor: crosshair;
+}
+#hint {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
